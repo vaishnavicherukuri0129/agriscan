@@ -34,6 +34,7 @@ window.Scan2Farm.views = window.Scan2Farm.views || {};
 
     render: function () {
       const ic = window.Scan2Farm.icon;
+      const t = window.Scan2Farm.t;
       const user = window.Scan2Farm.authService.getCurrentUser();
       if (!user) return '';
 
@@ -46,9 +47,9 @@ window.Scan2Farm.views = window.Scan2Farm.views || {};
         return '' +
           '<div class="section-header">' +
           '  <div>' +
-          '    <div class="eyebrow">' + ic('edit', 13) + ' Edit Profile</div>' +
-          '    <h2 class="page-title">Update Personal Details</h2>' +
-          '    <p class="page-subtitle">Edit your saved information below and click Save Changes.</p>' +
+          '    <div class="eyebrow">' + ic('edit', 13) + ' ' + t('profile_edit_eyebrow') + '</div>' +
+          '    <h2 class="page-title">' + t('profile_edit_title') + '</h2>' +
+          '    <p class="page-subtitle">' + t('profile_edit_sub') + '</p>' +
           '  </div>' +
           '</div>' +
 
@@ -58,36 +59,36 @@ window.Scan2Farm.views = window.Scan2Farm.views || {};
           '      <div class="profile-avatar">' + esc(initials) + '</div>' +
           '      <div>' +
           '        <h3 style="margin:0;color:var(--primary-ink);font-size:1.25rem">' + esc(user.fullName) + '</h3>' +
-          '        <div class="text-sm text-muted">Editing registered profile</div>' +
+          '        <div class="text-sm text-muted">' + t('profile_edit_eyebrow') + '</div>' +
           '      </div>' +
           '    </div>' +
 
           '    <div class="form-grid" style="grid-template-columns:1fr 1fr">' +
           '      <div class="form-group">' +
-          '        <label for="prof-name">Full Name</label>' +
+          '        <label for="prof-name">' + t('profile_full_name') + '</label>' +
           '        <input id="prof-name" class="form-control" type="text" value="' + esc(user.fullName) + '" required>' +
           '        <div class="field-error" id="err-prof-fullName"></div>' +
           '      </div>' +
           '      <div class="form-group">' +
-          '        <label for="prof-phone">Phone Number</label>' +
+          '        <label for="prof-phone">' + t('profile_phone') + '</label>' +
           '        <input id="prof-phone" class="form-control" type="tel" inputmode="numeric" maxlength="14" value="' + esc(user.phone) + '" required>' +
           '        <div class="field-error" id="err-prof-phone"></div>' +
           '      </div>' +
           '      <div class="form-group" style="grid-column:1/-1">' +
-          '        <label for="prof-location">Location (Village/City and District)</label>' +
+          '        <label for="prof-location">' + t('profile_location') + '</label>' +
           '        <input id="prof-location" class="form-control" type="text" value="' + esc(user.location) + '" required>' +
           '        <div class="field-error" id="err-prof-location"></div>' +
           '      </div>' +
           '      <div class="form-group" style="grid-column:1/-1">' +
-          '        <label for="prof-address">Address</label>' +
+          '        <label for="prof-address">' + t('profile_address') + '</label>' +
           '        <textarea id="prof-address" class="form-control auth-textarea" rows="3" required>' + esc(user.address) + '</textarea>' +
           '        <div class="field-error" id="err-prof-address"></div>' +
           '      </div>' +
           '    </div>' +
 
           '    <div class="flex-row mt-18">' +
-          '      <button type="submit" class="btn btn-primary btn-lg">' + ic('checkCircle', 18) + ' Save Changes</button>' +
-          '      <button type="button" class="btn btn-secondary btn-lg" id="btn-cancel-edit">Cancel</button>' +
+          '      <button type="submit" class="btn btn-primary btn-lg">' + ic('checkCircle', 18) + ' ' + t('btn_save_changes') + '</button>' +
+          '      <button type="button" class="btn btn-secondary btn-lg" id="btn-cancel-edit">' + t('btn_cancel') + '</button>' +
           '    </div>' +
           '  </form>' +
           '</div>';
@@ -96,13 +97,13 @@ window.Scan2Farm.views = window.Scan2Farm.views || {};
       return '' +
         '<div class="section-header">' +
         '  <div>' +
-        '    <div class="eyebrow">' + ic('user', 13) + ' Account &amp; Profile</div>' +
-        '    <h2 class="page-title">My Profile</h2>' +
-        '    <p class="page-subtitle">Your saved personal details remain available whenever you log back in.</p>' +
+        '    <div class="eyebrow">' + ic('user', 13) + ' ' + t('profile_eyebrow') + '</div>' +
+        '    <h2 class="page-title">' + t('profile_title') + '</h2>' +
+        '    <p class="page-subtitle">' + t('profile_sub') + '</p>' +
         '  </div>' +
         '  <div class="flex-row">' +
-        '    <button class="btn btn-primary" id="btn-edit-profile">' + ic('edit', 16) + ' Edit Profile</button>' +
-        '    <button class="btn btn-danger-soft" id="btn-profile-logout">' + ic('logOut', 16) + ' Logout</button>' +
+        '    <button class="btn btn-primary" id="btn-edit-profile">' + ic('edit', 16) + ' ' + t('btn_edit_profile') + '</button>' +
+        '    <button class="btn btn-danger-soft" id="btn-profile-logout">' + ic('logOut', 16) + ' ' + t('btn_logout') + '</button>' +
         '  </div>' +
         '</div>' +
 
@@ -114,30 +115,30 @@ window.Scan2Farm.views = window.Scan2Farm.views || {};
         '        <h3 style="margin:0;color:var(--primary-ink);font-size:1.38rem">' + esc(user.fullName) + '</h3>' +
         '        <div class="text-sm text-muted" style="margin-top:2px">' + ic('mapPin', 14) + ' ' + esc(user.location) + '</div>' +
         '      </div>' +
-        '      <span class="badge badge-high">' + ic('checkCircle', 12) + ' Registered Farmer</span>' +
+        '      <span class="badge badge-high">' + ic('checkCircle', 12) + ' ' + t('profile_registered_badge') + '</span>' +
         '    </div>' +
 
         '    <div class="profile-details-grid">' +
         '      <div class="profile-detail-card">' +
-        '        <div class="profile-detail-label">' + ic('user', 15) + ' Full Name</div>' +
+        '        <div class="profile-detail-label">' + ic('user', 15) + ' ' + t('profile_full_name') + '</div>' +
         '        <div class="profile-detail-value">' + esc(user.fullName) + '</div>' +
         '      </div>' +
         '      <div class="profile-detail-card">' +
-        '        <div class="profile-detail-label">' + ic('phone', 15) + ' Phone Number</div>' +
+        '        <div class="profile-detail-label">' + ic('phone', 15) + ' ' + t('profile_phone') + '</div>' +
         '        <div class="profile-detail-value">' + esc(user.phone) + '</div>' +
         '      </div>' +
         '      <div class="profile-detail-card">' +
-        '        <div class="profile-detail-label">' + ic('mapPin', 15) + ' Location (Village/City and District)</div>' +
+        '        <div class="profile-detail-label">' + ic('mapPin', 15) + ' ' + t('profile_location') + '</div>' +
         '        <div class="profile-detail-value">' + esc(user.location) + '</div>' +
         '      </div>' +
         '      <div class="profile-detail-card">' +
-        '        <div class="profile-detail-label">' + ic('home', 15) + ' Address</div>' +
+        '        <div class="profile-detail-label">' + ic('home', 15) + ' ' + t('profile_address') + '</div>' +
         '        <div class="profile-detail-value">' + esc(user.address) + '</div>' +
         '      </div>' +
         '    </div>' +
 
         (updatedLabel
-          ? '<div class="text-xs text-muted mt-18">Last saved: ' + esc(updatedLabel) + '</div>'
+          ? '<div class="text-xs text-muted mt-18">' + t('profile_last_saved') + ': ' + esc(updatedLabel) + '</div>'
           : '') +
         '  </div>' +
         '</div>';

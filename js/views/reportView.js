@@ -70,7 +70,7 @@ window.Scan2Farm.openReport = function () {
       '<style>body{font-family:Segoe UI,system-ui,sans-serif;max-width:860px;margin:24px auto;padding:20px;color:#1c2b20}' +
       '.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mb-18{margin-bottom:18px}' +
       '.mini-stat{background:#f8fbf7;border:1px solid #dce6d9;border-radius:10px;padding:12px}.mini-stat span{display:block;font-size:12px;color:#526656}.mini-stat strong{font-size:14px}' +
-      '.notice-banner{background:#fffbeb;border:1px solid #fde68a;padding:12px;border-radius:10px;font-size:13px;color:#78350f;margin-top:16px}</style>' +
+      '.notice-banner{background:#f6f9f6;border:1px solid #d5e0d4;padding:12px;border-radius:10px;font-size:13px;color:#2b3d30;margin-top:16px}</style>' +
       '</head><body>' + document.getElementById('s2f-report-content').innerHTML + '</body></html>';
     const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);

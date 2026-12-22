@@ -300,6 +300,256 @@ window.Scan2Farm = window.Scan2Farm || {};
         return name === crop.id;
       });
       return found || { available: true, crop: crop, level: null, score: null, reasons: [] };
+    },
+
+    /**
+     * Top 3 Suitable Crops Analyzer
+     * Combines:
+     *   - Actual soil type from the existing Soil Scanner (REQUIRED)
+     *   - Farmer's registered location (district/region)
+     *   - Live weather (temperature, rainfall forecast, humidity) if available
+     *   - Regional agricultural season (Kharif / Rabi / Zaid)
+     *   - Water availability (optional)
+     *   - Optional trained Crop_recommendation.csv ML model output when lab NPK+pH are provided
+     */
+    recommendTop3: function (opts) {
+      const o = opts || {};
+      const soilId = o.soilId || '';
+      const soil = window.Scan2Farm.getSoilById ? window.Scan2Farm.getSoilById(soilId) : null;
+      const loc = o.location || (window.Scan2Farm.locationSync ? window.Scan2Farm.locationSync.getSavedLocation() : { raw: '', district: '', state: '' });
+      const seasonInfo = o.seasonInfo || (window.Scan2Farm.seasonService ? window.Scan2Farm.seasonService.getCurrentSeason(loc) : null);
+      const weather = o.weather && o.weather.available ? o.weather : null;
+      const water = String(o.waterAvailability || '').toLowerCase();
+      const crops = window.Scan2Farm.CROPS || [];
+
+      if (!soil) {
+        return {
+          ready: false,
+          status: 'missing_soil',
+          top3: [],
+          soil: null,
+          location: loc,
+          seasonInfo: seasonInfo,
+          weatherUsed: !!weather,
+          messageEn: 'Scan your soil first using the Soil Scanner so recommendations use your actual detected soil type.',
+          messageTe: 'మీ అసలు నేల రకాన్ని గుర్తించడానికి ముందుగా నేల స్కానర్‌లో ఫోటో స్కాన్ చేయండి.'
+        };
+      }
+
+      const seasonKey = seasonInfo ? seasonInfo.season : 'Kharif';
+      const waterMap = {
+        low: 1,
+        rainfed: 1,
+        'low to moderate': 2,
+        moderate: 3,
+        'moderate to high': 4,
+        high: 4,
+        irrigated: 5,
+        'very high': 5
+      };
+
+      const tempVal = weather ? Number(weather.temp) : null;
+      const humVal = weather ? Number(weather.humidity) : null;
+      const weekRainVal = weather ? Number(weather.weeklyRainMm || 0) : null;
+
+      // Also check if user entered lab NPK+pH and run real trained CSV model as supplementary signal
+      const mlProfile = o.profile || null;
+      let mlProbs = null;
+      let mlModelName = '';
+      if (mlProfile && this.getMissingInputs(mlProfile).length === 0) {
+        const mlRes = this.recommendAll(mlProfile);
+        if (mlRes && mlRes.status === 'recommended' && Array.isArray(mlRes.recommendations)) {
+          mlProbs = {};
+          mlModelName = mlRes.modelName || 'Crop_recommendation.csv model';
+          mlRes.recommendations.forEach(function (r) {
+            const k = String(r.crop && r.crop.id ? r.crop.id : r.crop || '').toLowerCase();
+            mlProbs[k] = Number(r.probability || 0);
+          });
+        }
+      }
+
+      const evaluated = crops.map(function (crop) {
+        // 1. Soil compatibility (35% base weight)
+        const soilScore = (crop.soils && typeof crop.soils[soilId] === 'number') ? crop.soils[soilId] : 50;
+
+        // 2. Regional season suitability (25% base weight)
+        const seasonScore = (crop.seasons && typeof crop.seasons[seasonKey] === 'number') ? crop.seasons[seasonKey] : 60;
+
+        // 3. Weather suitability (20% weight when live weather available)
+        let weatherScore = null;
+        let weatherNoteEn = 'Live weather unavailable — not scored.';
+        let weatherNoteTe = 'లైవ్ వాతావరణం అందుబాటులో లేదు.';
+        if (weather && tempVal !== null && crop.temperature) {
+          const t = crop.temperature;
+          let tScore = 50;
+          if (tempVal >= t.idealMin && tempVal <= t.idealMax) {
+            tScore = 96;
+            weatherNoteEn = 'Current temperature (' + tempVal + '°C) is inside the ideal range (' + t.idealMin + '–' + t.idealMax + '°C).';
+            weatherNoteTe = 'ప్రస్తుత ఉష్ణోగ్రత (' + tempVal + '°C) అనుకూల స్థాయిలో (' + t.idealMin + '–' + t.idealMax + '°C) ఉంది.';
+          } else if (tempVal >= t.min && tempVal <= t.max) {
+            tScore = 76;
+            weatherNoteEn = 'Current temperature (' + tempVal + '°C) is acceptable (' + t.min + '–' + t.max + '°C tolerated).';
+            weatherNoteTe = 'ప్రస్తుత ఉష్ణోగ్రత (' + tempVal + '°C) సాధారణ అనుకూల స్థాయిలో ఉంది.';
+          } else {
+            tScore = 40;
+            weatherNoteEn = 'Current temperature (' + tempVal + '°C) is outside ideal range (' + t.idealMin + '–' + t.idealMax + '°C).';
+            weatherNoteTe = 'ప్రస్తుత ఉష్ణోగ్రత (' + tempVal + '°C) అనుకూల పరిధికి బయట ఉంది.';
+          }
+
+          // Factor short-term humidity / rain forecast lightly
+          if (weekRainVal >= 45 && (crop.waterNeed === 'Low' || crop.id === 'sunflower' || crop.id === 'cotton')) {
+            tScore = Math.max(30, tScore - 12);
+            weatherNoteEn += ' Heavy rain forecast (' + Math.round(weekRainVal) + ' mm/7d) requires drainage.';
+            weatherNoteTe += ' రాబోయే 7 రోజుల్లో ఎక్కువ వర్షం (' + Math.round(weekRainVal) + ' మి.మీ.) ఉండటంతో కాలువలు అవసరం.';
+          } else if (weekRainVal >= 20 && (crop.id === 'rice' || crop.id === 'sugarcane' || crop.id === 'turmeric')) {
+            tScore = Math.min(100, tScore + 4);
+            weatherNoteEn += ' Forecast rain (' + Math.round(weekRainVal) + ' mm/7d) supports moisture need.';
+            weatherNoteTe += ' రాబోయే వర్షపు నీరు (' + Math.round(weekRainVal) + ' మి.మీ.) ఈ పంటకు సహాయపడుతుంది.';
+          }
+          if (humVal !== null && humVal >= 85 && crop.id === 'chilli') {
+            weatherNoteEn += ' High humidity (' + humVal + '%): monitor for fungal/sucking pests.';
+            weatherNoteTe += ' అధిక తేమ (' + humVal + '%): తెగుళ్ల పట్ల జాగ్రత్త వహించండి.';
+          }
+          weatherScore = Math.round(tScore);
+        }
+
+        // 4. Registered location compatibility (10% base weight)
+        let locScore = 62;
+        let locMatch = false;
+        if (loc && loc.district && Array.isArray(crop.bestDistricts)) {
+          const dLow = loc.district.toLowerCase();
+          if (crop.bestDistricts.some(function (d) { return d.toLowerCase() === dLow; })) {
+            locScore = 95;
+            locMatch = true;
+          }
+        }
+
+        // 5. Optional water availability match (10% weight when selected)
+        let waterScore = null;
+        let waterMatchNoteEn = '';
+        let waterMatchNoteTe = '';
+        if (water && waterMap[water]) {
+          const avail = waterMap[water];
+          const need = waterMap[String(crop.waterNeed || '').toLowerCase()] || 3;
+          const diff = avail - need;
+          if (diff >= 0) {
+            waterScore = 94;
+            waterMatchNoteEn = 'Matches your selected water availability.';
+            waterMatchNoteTe = 'మీరు ఎంచుకున్న నీటి వసతికి సరిపోతుంది.';
+          } else if (diff === -1) {
+            waterScore = 70;
+            waterMatchNoteEn = 'Slightly higher water need than selected availability — consider drip/mulching.';
+            waterMatchNoteTe = 'నీటి అవసరం కొద్దిగా ఎక్కువ — డ్రిప్ లేదా మల్చింగ్ ఉపయోగించండి.';
+          } else {
+            waterScore = 36;
+            waterMatchNoteEn = 'Needs more water than currently available.';
+            waterMatchNoteTe = 'ప్రస్తుత నీటి వసతికి ఈ పంట నీటి అవసరం ఎక్కువ.';
+          }
+        }
+
+        // Compute normalized composite score using ONLY actually available signals
+        let weighted = soilScore * 0.35 + seasonScore * 0.25 + locScore * 0.10;
+        let wSum = 0.70;
+        if (weatherScore !== null) {
+          weighted += weatherScore * 0.20;
+          wSum += 0.20;
+        }
+        if (waterScore !== null) {
+          weighted += waterScore * 0.10;
+          wSum += 0.10;
+        }
+        const totalScore = Math.round(weighted / wSum);
+
+        // Compatibility labels
+        const compatLabel = function (sc) {
+          if (sc >= 82) return { en: 'High', te: 'అధికం', cls: 'badge-high' };
+          if (sc >= 62) return { en: 'Moderate', te: 'మధ్యస్థం', cls: 'badge-mod' };
+          return { en: 'Low', te: 'తక్కువ', cls: 'badge-less' };
+        };
+
+        const reasonsEn = [];
+        const reasonsTe = [];
+        if (soilScore >= 85) {
+          reasonsEn.push('Strong fit for ' + soil.name + ' (' + soil.drainage.toLowerCase() + ' drainage, ' + soil.waterRetention.toLowerCase() + ' water retention).');
+          reasonsTe.push(soil.nameTe + ' కు అత్యంత అనుకూలం (' + soil.waterRetentionTe + ').');
+        } else if (soilScore >= 65) {
+          reasonsEn.push('Good fit for ' + soil.name + ' with proper field drainage and organic matter.');
+          reasonsTe.push('సరైన నీటి పారుదల, సేంద్రియ ఎరువులతో ' + soil.nameTe + ' లో సాగు చేయవచ్చు.');
+        }
+        if (seasonScore >= 85) {
+          reasonsEn.push('Ideal for the current ' + seasonKey + ' season in ' + (seasonInfo ? seasonInfo.zoneLabelEn : 'your region') + '.');
+          reasonsTe.push('ప్రస్తుత ' + (seasonInfo ? seasonInfo.labelTe : seasonKey) + ' కాలానికి బాగా సరిపోతుంది.');
+        }
+        if (locMatch) {
+          reasonsEn.push('Widely suited to ' + loc.district + ' regional growing conditions.');
+          reasonsTe.push(loc.district + ' ప్రాంత పరిస్థితులకు అనుకూలమైన పంట.');
+        }
+        if (weather && weatherScore >= 76) {
+          reasonsEn.push('Matches live temperature (' + tempVal + '°C) in ' + (loc.raw || loc.district) + '.');
+          reasonsTe.push('ప్రస్తుత ఉష్ణోగ్రత (' + tempVal + '°C) ఈ పంటకు అనుకూలం.');
+        }
+        if (waterMatchNoteEn) {
+          reasonsEn.push(waterMatchNoteEn);
+          reasonsTe.push(waterMatchNoteTe);
+        }
+
+        const mlProb = mlProbs && typeof mlProbs[crop.id] === 'number' ? mlProbs[crop.id] : null;
+
+        return {
+          crop: crop,
+          score: totalScore,
+          soilScore: soilScore,
+          soilCompat: compatLabel(soilScore),
+          seasonScore: seasonScore,
+          seasonCompat: compatLabel(seasonScore),
+          weatherScore: weatherScore,
+          weatherCompat: weatherScore !== null ? compatLabel(weatherScore) : { en: 'Unavailable', te: 'అందుబాటులో లేదు', cls: 'badge-demo' },
+          weatherNoteEn: weatherNoteEn,
+          weatherNoteTe: weatherNoteTe,
+          locScore: locScore,
+          locMatch: locMatch,
+          waterScore: waterScore,
+          mlProbability: mlProb,
+          reasonsEn: reasonsEn,
+          reasonsTe: reasonsTe
+        };
+      });
+
+      evaluated.sort(function (a, b) { return b.score - a.score; });
+      const top3 = evaluated.slice(0, 3);
+
+      // Build explicit explanation of why #1 crop ranks highest
+      let topReasonEn = '';
+      let topReasonTe = '';
+      if (top3[0]) {
+        const best = top3[0];
+        const partsEn = [best.crop.name + ' ranks #1 because it combines'];
+        const factorsEn = ['strong ' + soil.name + ' compatibility (' + best.soilCompat.en + ')',
+          seasonKey + ' seasonal alignment (' + best.seasonCompat.en + ')'];
+        if (best.locMatch) factorsEn.push('regional suitability in ' + loc.district);
+        if (best.weatherScore !== null) factorsEn.push('live weather match (' + tempVal + '°C)');
+        if (best.waterScore !== null && best.waterScore >= 80) factorsEn.push('match with your water availability');
+        topReasonEn = partsEn[0] + ' ' + factorsEn.join(', ') + '.';
+
+        const factorsTe = [soil.nameTe + ' కు మంచి అనుకూలత', (seasonInfo ? seasonInfo.labelTe : seasonKey) + ' కాలానికి తగిన ఎంపిక'];
+        if (best.locMatch) factorsTe.push(loc.district + ' ప్రాంత అనుకూలత');
+        if (best.weatherScore !== null) factorsTe.push('ప్రస్తుత వాతావరణం (' + tempVal + '°C) అనుకూలత');
+        topReasonTe = best.crop.nameTe + ' మొదటి స్థానంలో నిలిచింది — కారణం: ' + factorsTe.join(', ') + '.';
+      }
+
+      return {
+        ready: true,
+        status: 'recommended',
+        top3: top3,
+        soil: soil,
+        location: loc,
+        seasonInfo: seasonInfo,
+        weatherUsed: !!weather,
+        waterAvailability: water,
+        mlModelUsed: mlProbs ? mlModelName : null,
+        topReasonEn: topReasonEn,
+        topReasonTe: topReasonTe
+      };
     }
   };
 })();

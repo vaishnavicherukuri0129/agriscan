@@ -119,6 +119,14 @@ window.Scan2Farm = window.Scan2Farm || {};
   function syncNameToFarmProfile(user) {
     if (user && window.Scan2Farm.state && window.Scan2Farm.state.profile) {
       window.Scan2Farm.state.profile.farmerName = user.fullName;
+      if (window.Scan2Farm.locationSync && typeof window.Scan2Farm.locationSync.syncToProfile === 'function') {
+        window.Scan2Farm.locationSync.syncToProfile();
+      }
+      if (window.Scan2Farm.state.liveWeather && window.Scan2Farm.state.liveWeather.queriedLocation &&
+          String(window.Scan2Farm.state.liveWeather.queriedLocation).toLowerCase() !== String(user.location || '').trim().toLowerCase()) {
+        window.Scan2Farm.state.liveWeather = null;
+        window.Scan2Farm.state.weatherError = '';
+      }
       if (typeof window.Scan2Farm.saveState === 'function') {
         window.Scan2Farm.saveState();
       }

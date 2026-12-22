@@ -41,7 +41,16 @@ DEFAULT_NON_SOIL_THRESHOLD = float(os.environ.get("NON_SOIL_THRESHOLD", "0.35"))
 DEFAULT_TYPE_MIN_CONF = float(os.environ.get("SOIL_MIN_CONFIDENCE", "0.65"))
 
 app = Flask(__name__, static_folder=str(PROJECT_ROOT), static_url_path="")
-CORS(app)
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+# Same-origin requests served by Flask need no CORS headers.
+# Allow CORS only for local cross-origin development (e.g. file:// or Live Server).
+CORS(app, resources={
+    r"/api/*": {"origins": ["http://127.0.0.1:5000", "http://localhost:5000", "http://127.0.0.1:5500", "http://localhost:5500", "null"]},
+    r"/detect": {"origins": ["http://127.0.0.1:5000", "http://localhost:5000", "http://127.0.0.1:5500", "http://localhost:5500", "null"]},
+    r"/predict": {"origins": ["http://127.0.0.1:5000", "http://localhost:5000", "http://127.0.0.1:5500", "http://localhost:5500", "null"]},
+    r"/recommend": {"origins": ["http://127.0.0.1:5000", "http://localhost:5000", "http://127.0.0.1:5500", "http://localhost:5500", "null"]},
+    r"/health": {"origins": ["http://127.0.0.1:5000", "http://localhost:5000", "http://127.0.0.1:5500", "http://localhost:5500", "null"]},
+})
 
 detector_model = None
 detector_meta = {}
@@ -208,6 +217,15 @@ def serve_index():
 
 @app.get("/health")
 def health():
+    assistant_info = {"aiConfigured": False, "provider": "fallback", "mode": "fallback"}
+    try:
+        try:
+            from agri_routes import get_assistant_config
+        except ImportError:
+            from backend.agri_routes import get_assistant_config
+        assistant_info = get_assistant_config()
+    except Exception:
+        pass
     return jsonify({
         "status": "ok",
         "detectorLoaded": detector_model is not None,
@@ -222,6 +240,9 @@ def health():
         "cropFeatures": crop_meta.get("features", []),
         "cropClassesCount": len(crop_meta.get("classes", [])),
         "minConfidence": float(type_meta.get("minConfidence", DEFAULT_TYPE_MIN_CONF)),
+        "assistantConfigured": assistant_info["aiConfigured"],
+        "assistantProvider": assistant_info["provider"],
+        "assistantMode": assistant_info["mode"],
     })
 
 
@@ -372,7 +393,16 @@ def recommend():
         return jsonify({"error": f"Crop recommendation inference failed: {exc}"}), 500
 
 
+# Register live weather, mandi price, and AI farming assistant routes
+# (kept in agri_routes.py so all soil scanner endpoints above remain untouched)
+try:
+    from agri_routes import agri_bp
+except ImportError:
+    from backend.agri_routes import agri_bp
+app.register_blueprint(agri_bp)
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
-    print(f"Scan2Farm AI server starting at http://localhost:{port}")
+    print(f"Scan2Farm AI server starting at http://127.0.0.1:{port} (also http://localhost:{port})")
     app.run(host="127.0.0.1", port=port, debug=False)

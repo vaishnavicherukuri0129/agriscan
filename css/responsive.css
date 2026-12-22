@@ -6,6 +6,7 @@
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .soil-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .forecast-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (max-width: 960px) {
@@ -121,6 +122,28 @@
   }
   .profile-details-grid {
     grid-template-columns: 1fr;
+  }
+  .forecast-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .season-strip {
+    grid-template-columns: 1fr;
+  }
+  .compat-grid {
+    grid-template-columns: 1fr;
+  }
+  .chat-bubble {
+    max-width: 92%;
+  }
+  .assistant-composer {
+    flex-direction: column;
+  }
+  .assistant-composer .btn {
+    width: 100%;
+  }
+  .lang-toggle-pill .lang-seg {
+    padding: 4px 8px;
+    font-size: 0.76rem;
   }
 }
 

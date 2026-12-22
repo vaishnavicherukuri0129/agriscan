@@ -21,7 +21,11 @@ window.Scan2Farm = window.Scan2Farm || {};
     rainfall: '',
     temperature: '',
     humidity: '',
-    season: ''
+    season: '',
+    waterAvailability: '',
+    liveTemp: null,
+    liveHumidity: null,
+    liveRainfall: null
   };
 
   function load() {

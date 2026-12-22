@@ -5,18 +5,14 @@ window.Scan2Farm = window.Scan2Farm || {};
 
 (function () {
   const NAV_ITEMS = [
-    { id: 'home', key: 'nav_home', icon: 'home' },
-    { id: 'dashboard', key: 'nav_dashboard', icon: 'dashboard' },
     { id: 'scanner', key: 'nav_scanner', icon: 'camera' },
-    { id: 'recommend', key: 'nav_recommend', icon: 'sprout' },
-    { id: 'yield', key: 'nav_yield', icon: 'trending' },
     { id: 'weather', key: 'nav_weather', icon: 'cloudRain' },
-    { id: 'compare', key: 'nav_compare', icon: 'scale' },
-    { id: 'telugu', key: 'nav_telugu', icon: 'volume' },
+    { id: 'recommend', key: 'nav_recommend', icon: 'sprout' },
+    { id: 'assistant', key: 'nav_assistant', icon: 'sparkles' },
     { id: 'profile', key: 'nav_profile', icon: 'user' }
   ];
 
-  const BOTTOM_ITEMS = ['home', 'scanner', 'recommend', 'yield', 'profile'];
+  const BOTTOM_ITEMS = ['scanner', 'weather', 'recommend', 'assistant', 'profile'];
 
   let currentActiveView = null;
 
@@ -107,7 +103,7 @@ window.Scan2Farm = window.Scan2Farm || {};
         '<div style="min-width:0;text-align:left"><strong>' + escHtml(displayName) + '</strong><span class="sidebar-profile-sub">' + escHtml(subText) + '</span></div>' +
         '</button>' +
         '<div class="sidebar-auth-actions">' +
-        '  <button type="button" class="sidebar-mini-btn" data-nav="profile">' + ic('edit', 13) + ' Edit Profile</button>' +
+        '  <button type="button" class="sidebar-mini-btn" data-nav="profile">' + ic('edit', 13) + ' ' + t('btn_edit_profile') + '</button>' +
         '  <button type="button" class="sidebar-mini-btn logout" id="sidebar-btn-logout">' + ic('logOut', 13) + ' ' + t('btn_logout') + '</button>' +
         '</div>';
 
@@ -120,7 +116,13 @@ window.Scan2Farm = window.Scan2Farm || {};
     if (titleEl) titleEl.textContent = t(activeItem.key);
 
     const langBtn = document.getElementById('btn-lang-toggle');
-    if (langBtn) langBtn.innerHTML = ic('globe', 15) + ' ' + t('lang_label');
+    if (langBtn) {
+      const curLang = s.lang === 'te' ? 'te' : 'en';
+      langBtn.innerHTML =
+        '<span class="lang-seg ' + (curLang === 'en' ? 'active' : '') + '" data-lang-pick="en">English</span>' +
+        '<span class="lang-sep">|</span>' +
+        '<span class="lang-seg ' + (curLang === 'te' ? 'active' : '') + '" data-lang-pick="te">తెలుగు</span>';
+    }
 
     const repBtn = document.getElementById('btn-top-report');
     if (repBtn) repBtn.innerHTML = ic('printer', 15) + ' <span class="btn-text">' + t('print_report') + '</span>';
@@ -230,7 +232,7 @@ window.Scan2Farm = window.Scan2Farm || {};
       return;
     }
 
-    if (!window.Scan2Farm.views[route] || route === 'auth') route = 'home';
+    if (!window.Scan2Farm.views[route] || route === 'auth') route = 'scanner';
     if (route === 'profile' && window.Scan2Farm.views.profile.resetMode) {
       window.Scan2Farm.views.profile.resetMode();
     }
@@ -246,11 +248,14 @@ window.Scan2Farm = window.Scan2Farm || {};
   };
 
   window.Scan2Farm.onLoginSuccess = function (user, customMsg) {
-    window.Scan2Farm.state.route = 'home';
+    if (window.Scan2Farm.locationSync) {
+      window.Scan2Farm.locationSync.syncToProfile();
+    }
+    window.Scan2Farm.state.route = 'scanner';
     window.Scan2Farm.saveState();
     window.Scan2Farm.renderCurrentView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    window.Scan2Farm.toast(customMsg || ('Welcome back, ' + (user ? user.fullName : 'Farmer') + '!'), 'success');
+    window.Scan2Farm.toast(customMsg || ('Welcome, ' + (user ? user.fullName : 'Farmer') + '!'), 'success');
   };
 
   window.Scan2Farm.logout = function () {
@@ -296,12 +301,17 @@ window.Scan2Farm = window.Scan2Farm || {};
     if (ov) ov.addEventListener('click', closeSidebar);
 
     const brandEl = document.getElementById('sidebar-brand');
-    if (brandEl) brandEl.addEventListener('click', function () { window.Scan2Farm.navigate('home'); });
+    if (brandEl) brandEl.addEventListener('click', function () { window.Scan2Farm.navigate('scanner'); });
 
     const langBtn = document.getElementById('btn-lang-toggle');
     if (langBtn) {
-      langBtn.addEventListener('click', function () {
-        window.Scan2Farm.setLanguage(window.Scan2Farm.state.lang === 'en' ? 'te' : 'en');
+      langBtn.addEventListener('click', function (ev) {
+        const pick = ev.target && ev.target.dataset ? ev.target.dataset.langPick : null;
+        if (pick) {
+          window.Scan2Farm.setLanguage(pick);
+        } else {
+          window.Scan2Farm.setLanguage(window.Scan2Farm.state.lang === 'en' ? 'te' : 'en');
+        }
       });
     }
 
@@ -313,6 +323,14 @@ window.Scan2Farm = window.Scan2Farm || {};
       });
     }
 
+    // Ensure registered location is synced into state.profile on page load
+    if (window.Scan2Farm.authService.isAuthenticated() && window.Scan2Farm.locationSync) {
+      window.Scan2Farm.locationSync.syncToProfile();
+    }
+    // Default route to the Soil Scanner workflow if saved route is hidden/legacy
+    if (!NAV_ITEMS.some(function (it) { return it.id === window.Scan2Farm.state.route; })) {
+      window.Scan2Farm.state.route = 'scanner';
+    }
     document.documentElement.lang = window.Scan2Farm.state.lang;
     window.Scan2Farm.renderCurrentView();
 

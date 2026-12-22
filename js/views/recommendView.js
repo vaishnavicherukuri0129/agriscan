@@ -1,300 +1,403 @@
 /**
- * Scan2Farm AI - Farmer Input Form + Validated Crop Recommendation View
- * All inputs start completely blank (no prefilled values or example placeholders).
- * Hardcoded AP district recommendations and demo rules have been removed.
+ * Scan2Farm AI - Top 3 Crop Recommendations + Cultivation Cost & Profit View
+ *
+ * Uses:
+ *   - Actual soil prediction from the existing Soil Scanner (never modified!)
+ *   - Farmer's registered location (reused automatically — no re-entering)
+ *   - Live weather & 7-day forecast (no fake defaults)
+ *   - Regional agricultural season (Kharif / Rabi / Zaid)
+ *   - Optional water availability selector
+ *   - Optional lab soil test values (N, P, K, pH) to run trained Crop_recommendation.csv model
+ *   - Honest cultivation cost / yield / mandi price profit calculator
+ *     (never invents market prices, cultivation costs, or yields; never guarantees profit)
  */
 window.Scan2Farm = window.Scan2Farm || {};
 window.Scan2Farm.views = window.Scan2Farm.views || {};
 
-window.Scan2Farm.views.recommend = {
-  render: function () {
-    const ic = window.Scan2Farm.icon;
-    const s = window.Scan2Farm.state;
-    const p = s.profile;
-    const districts = p.state ? window.Scan2Farm.getDistrictList(p.state) : [];
-    const soils = window.Scan2Farm.SOILS;
-    const recResult = window.Scan2Farm.views.recommend._lastResult || window.Scan2Farm.cropEngine.recommendAll(p);
-    const engineReady = recResult && recResult.status === 'recommended' && Array.isArray(recResult.recommendations) && recResult.recommendations.length > 0;
+(function () {
+  function esc(val) {
+    return String(val || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
 
-    let outputHtml = '';
-    if (!engineReady) {
-      const missing = recResult.missingInputs || [];
-      outputHtml = '' +
-        '<div class="card card-elevated">' +
-        '  <div class="notice-banner notice-amber" style="margin-bottom:14px">' +
-        '    ' + ic('alert', 22) +
-        '    <div>' +
-        '      <strong>' + (recResult.labTestRequired ? 'Enter Soil Test Values (Lab Testing Recommended)' : 'Enter Required Weather &amp; Soil Values') + '</strong>' +
-        '      <div class="text-sm" style="margin-top:4px">' + recResult.message + '</div>' +
-        '    </div>' +
-        '  </div>' +
-        '  <div class="grid-2" style="gap:12px">' +
-        '    <div class="mini-stat">' +
-        '      <span>Required Model Inputs (Crop_recommendation.csv)</span>' +
-        '      <strong style="font-size:0.86rem;font-weight:600">Nitrogen (N), Phosphorus (P), Potassium (K), Soil pH, Temperature (°C), Humidity (%), and Rainfall (mm).</strong>' +
-        '    </div>' +
-        '    <div class="mini-stat">' +
-        '      <span>Missing From Your Form</span>' +
-        '      <strong style="font-size:0.86rem;font-weight:600">' + (missing.length ? missing.join(', ') : 'All required fields entered — waiting for a connected validated dataset/model.') + '</strong>' +
-        '    </div>' +
-        '  </div>' +
-        '  <p class="text-xs text-muted mt-12" style="margin-bottom:0">Dataset loaded from your uploaded <code>archive.zip</code> (<code>backend/crop_dataset/Crop_recommendation.csv</code>, 2,200 rows, 22 crops, 5-fold CV accuracy: 99.41%).</p>' +
-        '</div>';
-    } else {
-      const allRecs = recResult.recommendations || [];
-      outputHtml = '' +
-        '<div class="card card-elevated">' +
-        '  <div class="notice-banner notice-green" style="margin-bottom:14px">' +
-        '    ' + ic('checkCircle', 20) +
-        '    <div><strong>Trained Crop Model Predictions (' + (recResult.modelName || 'crop_model') + ')</strong><div class="text-sm" style="margin-top:2px">' + (recResult.note || '') + '</div></div>' +
-        '  </div>' +
-        '  <div class="grid-3">' +
-        allRecs.map(function (r) {
-          const label = r.crop && typeof r.crop === 'object' ? r.crop.name : String(r.crop || '');
-          const pct = typeof r.probability === 'number' ? Math.round(r.probability * 100) : null;
-          return '<article class="crop-card"><div class="crop-card-body">' +
-            '  <h3 class="crop-card-title" style="text-transform:capitalize">' + label + '</h3>' +
-            (pct !== null ? '  <div class="mini-stat"><span>Model Probability</span><strong>' + pct + '%</strong></div>' : '') +
-            '</div></article>';
-        }).join('') +
-        '  </div>' +
-        '</div>';
-    }
+  let autoWeatherTriedFor = '';
+  let mandiFetchedKey = '';
+  let showLabForm = false;
+
+  function buildProfitBlock(item, lang, t, ic) {
+    const isTe = lang === 'te';
+    const crop = item.crop;
+    const profit = window.Scan2Farm.profitService.calculate(crop.id, crop.unit);
+    const entry = window.Scan2Farm.profitService.getUserEntry(crop.id);
+    const fmt = window.Scan2Farm.profitService.formatINR;
+    const unitLabel = isTe ? crop.unitTe : crop.unit;
+
+    const mandiLine = profit.hasLivePrice
+      ? '<strong style="color:var(--primary-ink)">' + fmt(profit.pricePerQuintal) + ' / ' + t('unit_quintal') + '</strong>' +
+        '<div class="text-xs text-muted">' + esc(profit.priceSource) + (profit.priceMarket ? ' · ' + esc(profit.priceMarket) : '') + (profit.priceDate ? ' · ' + esc(profit.priceDate) : '') + '</div>'
+      : '<div class="text-xs" style="color:var(--text-muted);font-weight:600">' + t('profit_price_unavailable') + '</div>';
 
     return '' +
-      '<div class="section-header">' +
-      '  <div>' +
-      '    <div class="eyebrow">' + ic('sprout', 13) + ' Crop Recommendation</div>' +
-      '    <h2 class="page-title">Farmer &amp; Land Information</h2>' +
-      '    <p class="page-subtitle">Enter your own field, location, soil test, and rainfall details below.</p>' +
-      '  </div>' +
-      '  <div class="flex-row">' +
-      '    <button class="btn btn-accent btn-sm" id="rec-speak-btn">' + ic('volume', 15) + ' Speak Status (తెలుగు)</button>' +
-      '    <button class="btn btn-secondary btn-sm" id="rec-report-btn">' + ic('printer', 15) + ' Print Report</button>' +
-      '  </div>' +
-      '</div>' +
-
-      '<form class="card card-elevated mb-18" id="farmer-input-form" novalidate>' +
-      '  <div class="space-between mb-12">' +
-      '    <h3 class="card-title" style="margin:0">' + ic('layers', 18) + ' Farmer &amp; Land Information</h3>' +
-      '    <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-form">' + ic('refresh', 14) + ' Reset Form</button>' +
+      '<div class="profit-panel" data-profit-crop="' + crop.id + '">' +
+      '  <div class="profit-head">' +
+      '    <strong>' + ic('barChart', 15) + ' ' + t('profit_title') + '</strong>' +
+      '    <span class="badge badge-demo">' + t('profit_approx_badge') + '</span>' +
       '  </div>' +
 
-      '  <div class="form-grid">' +
+      '  <div class="profit-mandi-box">' +
+      '    <span class="text-xs text-muted" style="font-weight:700">' + t('profit_mandi_label') + '</span>' +
+      '    ' + mandiLine +
+      '  </div>' +
+
+      '  <div class="profit-inputs-grid">' +
       '    <div class="form-group">' +
-      '      <label for="f-name">Farmer Name <span class="opt">(optional)</span></label>' +
-      '      <input id="f-name" class="form-control" type="text" value="' + (p.farmerName || '') + '">' +
+      '      <label for="pf-cost-' + crop.id + '">' + t('profit_cost_label') + ' (₹)</label>' +
+      '      <input id="pf-cost-' + crop.id + '" class="form-control profit-input" type="number" min="0" step="100" data-pf-crop="' + crop.id + '" data-pf-field="costPerAcre" value="' + esc(entry.costPerAcre) + '">' +
       '    </div>' +
       '    <div class="form-group">' +
-      '      <label for="f-state">State</label>' +
-      '      <select id="f-state" class="form-control">' +
-      '        <option value=""' + (!p.state ? ' selected' : '') + '></option>' +
-      window.Scan2Farm.STATES.map(function (st) {
-        return '<option value="' + st + '"' + (p.state === st ? ' selected' : '') + '>' + st + '</option>';
-      }).join('') +
-      '      </select>' +
+      '      <label for="pf-yield-' + crop.id + '">' + t('profit_yield_label') + ' (' + esc(unitLabel) + ')</label>' +
+      '      <input id="pf-yield-' + crop.id + '" class="form-control profit-input" type="number" min="0" step="0.5" data-pf-crop="' + crop.id + '" data-pf-field="yieldPerAcre" value="' + esc(entry.yieldPerAcre) + '">' +
       '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-district">District</label>' +
-      '      <select id="f-district" class="form-control">' +
-      '        <option value=""' + (!p.district ? ' selected' : '') + '></option>' +
-      districts.map(function (d) {
-        return '<option value="' + d + '"' + (p.district === d ? ' selected' : '') + '>' + d + '</option>';
-      }).join('') +
-      '      </select>' +
+      (!profit.hasLivePrice
+        ? '    <div class="form-group">' +
+          '      <label for="pf-price-' + crop.id + '">' + t('profit_local_price_label') + ' (₹/' + t('unit_quintal') + ')</label>' +
+          '      <input id="pf-price-' + crop.id + '" class="form-control profit-input" type="number" min="0" step="50" data-pf-crop="' + crop.id + '" data-pf-field="pricePerQuintal" value="' + esc(entry.pricePerQuintal) + '">' +
+          '    </div>'
+        : '') +
+      '  </div>' +
+
+      '  <div class="profit-results-row">' +
+      '    <div class="mini-stat">' +
+      '      <span>' + t('profit_gross_label') + '</span>' +
+      '      <strong id="pf-gross-' + crop.id + '">' + (profit.grossRevenue !== null ? fmt(profit.grossRevenue) : t('not_available_short')) + '</strong>' +
       '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-village">Village <span class="opt">(optional)</span></label>' +
-      '      <input id="f-village" class="form-control" type="text" value="' + (p.village || '') + '">' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-acres">Land Area (Acres) *</label>' +
-      '      <input id="f-acres" class="form-control" type="number" step="0.1" min="0.1" value="' + (p.acres !== '' && p.acres !== null && p.acres !== undefined ? p.acres : '') + '">' +
-      '      <div class="field-error" id="err-acres"></div>' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-soil">Soil Category</label>' +
-      '      <select id="f-soil" class="form-control">' +
-      '        <option value=""' + (!p.soilId ? ' selected' : '') + '></option>' +
-      soils.map(function (so) {
-        return '<option value="' + so.id + '"' + (p.soilId === so.id ? ' selected' : '') + '>' + so.name + '</option>';
-      }).join('') +
-      '      </select>' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-season">Season</label>' +
-      '      <select id="f-season" class="form-control">' +
-      '        <option value=""' + (!p.season ? ' selected' : '') + '></option>' +
-      ['Kharif', 'Rabi', 'Zaid'].map(function (se) {
-        const lbl = se === 'Zaid' ? 'Zaid / Summer' : se;
-        return '<option value="' + se + '"' + (p.season === se ? ' selected' : '') + '>' + lbl + '</option>';
-      }).join('') +
-      '      </select>' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-rain">Average Rainfall (mm) *</label>' +
-      '      <input id="f-rain" class="form-control" type="number" min="0" max="5000" value="' + (p.rainfall !== '' && p.rainfall !== null && p.rainfall !== undefined ? p.rainfall : '') + '">' +
-      '      <div class="field-error" id="err-rain"></div>' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-temp">Temperature (°C) *</label>' +
-      '      <input id="f-temp" class="form-control" type="number" min="5" max="55" value="' + (p.temperature !== '' && p.temperature !== null && p.temperature !== undefined ? p.temperature : '') + '">' +
-      '      <div class="field-error" id="err-temp"></div>' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-humidity">Humidity (%) *</label>' +
-      '      <input id="f-humidity" class="form-control" type="number" step="0.1" min="0" max="100" value="' + (p.humidity !== '' && p.humidity !== null && p.humidity !== undefined ? p.humidity : '') + '">' +
-      '      <div class="field-error" id="err-humidity"></div>' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-ph">Soil pH <span class="opt">(optional, 3.5–10)</span></label>' +
-      '      <input id="f-ph" class="form-control" type="number" step="0.1" min="3.5" max="10" value="' + (p.ph || '') + '">' +
-      '      <div class="field-error" id="err-ph"></div>' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-n">Nitrogen N (kg/ha) <span class="opt">(optional)</span></label>' +
-      '      <input id="f-n" class="form-control" type="number" min="0" max="1000" value="' + (p.nitrogen || '') + '">' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-p">Phosphorus P (kg/ha) <span class="opt">(optional)</span></label>' +
-      '      <input id="f-p" class="form-control" type="number" min="0" max="500" value="' + (p.phosphorus || '') + '">' +
-      '    </div>' +
-      '    <div class="form-group">' +
-      '      <label for="f-k">Potassium K (kg/ha) <span class="opt">(optional)</span></label>' +
-      '      <input id="f-k" class="form-control" type="number" min="0" max="1000" value="' + (p.potassium || '') + '">' +
+      '    <div class="mini-stat">' +
+      '      <span>' + t('profit_net_label') + '</span>' +
+      '      <strong id="pf-net-' + crop.id + '" style="color:' + (profit.netProfit === null ? 'var(--text-muted)' : (profit.netProfit >= 0 ? 'var(--primary)' : 'var(--danger)')) + '">' +
+             (profit.netProfit !== null ? fmt(profit.netProfit) : t('not_available_short')) + '</strong>' +
       '    </div>' +
       '  </div>' +
 
-      '  <div class="flex-row mt-18">' +
-      '    <button type="submit" class="btn btn-primary btn-lg">' + ic('checkCircle', 18) + ' Save &amp; Check Crop Recommendations</button>' +
-      '    <button type="button" class="btn btn-secondary" data-nav="scanner">' + ic('camera', 16) + ' Open Soil Scanner</button>' +
+      '  <div class="text-xs text-muted" style="margin-top:8px">' +
+      '    ' + t('profit_formula_note') + (profit.isTonnes ? ' ' + t('profit_tonne_note') : '') + ' ' + t('profit_no_guarantee') +
       '  </div>' +
-      '</form>' +
+      '</div>';
+  }
 
-      outputHtml;
-  },
+  window.Scan2Farm.views.recommend = {
+    render: function () {
+      const ic = window.Scan2Farm.icon;
+      const t = window.Scan2Farm.t;
+      const s = window.Scan2Farm.state;
+      const p = s.profile || {};
+      const lang = s.lang === 'te' ? 'te' : 'en';
+      const isTe = lang === 'te';
 
-  bind: function () {
-    const form = document.getElementById('farmer-input-form');
-    const stateEl = document.getElementById('f-state');
-    const distEl = document.getElementById('f-district');
+      const loc = window.Scan2Farm.locationSync.getSavedLocation();
+      const season = window.Scan2Farm.seasonService.getCurrentSeason(loc);
+      const wStatus = window.Scan2Farm.weatherService.getStatus();
+      const weather = wStatus.data;
+      const soil = window.Scan2Farm.getSoilById(p.soilId);
 
-    if (stateEl) {
-      stateEl.addEventListener('change', function () {
-        const list = stateEl.value ? window.Scan2Farm.getDistrictList(stateEl.value) : [];
-        distEl.innerHTML = '<option value=""></option>' + list.map(function (d) { return '<option value="' + d + '">' + d + '</option>'; }).join('');
+      // Context strip showing exact inputs pulled from existing scanner + registration + live weather + season
+      const contextStrip = '' +
+        '<div class="grid-4 mb-18">' +
+        '  <div class="card stat-card">' +
+        '    <div class="stat-label">' + ic('layers', 14) + ' ' + t('ctx_soil') + '</div>' +
+        '    <div class="stat-value" style="font-size:1.05rem">' + (soil ? esc(isTe ? soil.nameTe : soil.name) : t('ctx_not_scanned')) + '</div>' +
+        '    <button type="button" class="btn btn-ghost btn-sm" style="padding:4px 0;margin-top:4px;justify-content:flex-start" data-nav="scanner">' + (soil ? t('btn_rescan_soil') : t('btn_open_scanner')) + ' ' + ic('arrowRight', 13) + '</button>' +
+        '  </div>' +
+        '  <div class="card stat-card">' +
+        '    <div class="stat-label">' + ic('mapPin', 14) + ' ' + t('label_registered_location') + '</div>' +
+        '    <div class="stat-value" style="font-size:1.02rem">' + (loc.raw ? esc(loc.raw) : t('no_location_saved')) + '</div>' +
+        '    <button type="button" class="btn btn-ghost btn-sm" style="padding:4px 0;margin-top:4px;justify-content:flex-start" data-nav="profile">' + t('btn_update_location') + ' ' + ic('arrowRight', 13) + '</button>' +
+        '  </div>' +
+        '  <div class="card stat-card">' +
+        '    <div class="stat-label">' + ic('cloudRain', 14) + ' ' + t('ctx_weather') + '</div>' +
+        '    <div class="stat-value" style="font-size:1.02rem">' + (weather ? (weather.temp + '°C · ' + weather.humidity + '% RH') : (wStatus.loading ? t('weather_loading_short') : t('ctx_weather_unavail'))) + '</div>' +
+        '    <div class="text-xs text-muted" style="margin-top:4px">' + (weather ? (t('weather_7day_rain') + ': ' + weather.weeklyRainMm + ' mm') : '<button type="button" class="btn btn-ghost btn-sm" style="padding:0" id="rec-fetch-weather">' + t('btn_refresh_weather') + '</button>') + '</div>' +
+        '  </div>' +
+        '  <div class="card stat-card">' +
+        '    <div class="stat-label">' + ic('calendar', 14) + ' ' + t('ctx_season') + '</div>' +
+        '    <div class="stat-value" style="font-size:1.02rem">' + esc(isTe ? season.labelTe : season.labelEn) + '</div>' +
+        '    <div class="text-xs text-muted" style="margin-top:4px">' + esc(isTe ? season.sowingTe : season.sowingEn) + '</div>' +
+        '  </div>' +
+        '</div>';
+
+      // Optional water availability selector (one clean dropdown)
+      const waterBar = '' +
+        '<div class="card mb-18">' +
+        '  <div class="space-between" style="flex-wrap:wrap;gap:12px">' +
+        '    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
+        '      <label for="rec-water-select" style="font-weight:700;color:var(--primary-ink);font-size:0.9rem">' + ic('droplet', 15) + ' ' + t('label_water_availability') + '</label>' +
+        '      <select id="rec-water-select" class="form-control" style="width:auto;min-width:210px">' +
+        '        <option value=""' + (!p.waterAvailability ? ' selected' : '') + '>' + t('water_opt_any') + '</option>' +
+        '        <option value="rainfed"' + (p.waterAvailability === 'rainfed' ? ' selected' : '') + '>' + t('water_opt_rainfed') + '</option>' +
+        '        <option value="low"' + (p.waterAvailability === 'low' ? ' selected' : '') + '>' + t('water_opt_low') + '</option>' +
+        '        <option value="moderate"' + (p.waterAvailability === 'moderate' ? ' selected' : '') + '>' + t('water_opt_moderate') + '</option>' +
+        '        <option value="high"' + (p.waterAvailability === 'high' ? ' selected' : '') + '>' + t('water_opt_high') + '</option>' +
+        '        <option value="irrigated"' + (p.waterAvailability === 'irrigated' ? ' selected' : '') + '>' + t('water_opt_irrigated') + '</option>' +
+        '      </select>' +
+        '    </div>' +
+        '    <div class="flex-row">' +
+        '      <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-lab-form">' + ic('flask', 14) + ' ' + (showLabForm ? t('btn_hide_lab_form') : t('btn_show_lab_form')) + '</button>' +
+        '      <button type="button" class="btn btn-primary btn-sm" id="rec-go-assistant">' + ic('sparkles', 14) + ' ' + t('nav_assistant') + '</button>' +
+        '    </div>' +
+        '  </div>' +
+        '</div>';
+
+      // Optional soil lab test drawer (feeds the real trained Crop_recommendation.csv model)
+      const mlProfile = {
+        nitrogen: p.nitrogen,
+        phosphorus: p.phosphorus,
+        potassium: p.potassium,
+        ph: p.ph,
+        temperature: weather ? weather.temp : p.temperature,
+        humidity: weather ? weather.humidity : p.humidity,
+        rainfall: weather ? weather.weeklyRainMm : p.rainfall
+      };
+      const labSection = showLabForm ? ('' +
+        '<form class="card card-elevated mb-18" id="rec-lab-form" novalidate>' +
+        '  <h3 class="card-title mb-12">' + ic('flask', 17) + ' ' + t('lab_form_title') + '</h3>' +
+        '  <p class="text-sm text-muted" style="margin-top:-6px">' + t('lab_form_desc') + '</p>' +
+        '  <div class="form-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
+        '    <div class="form-group"><label for="lab-n">Nitrogen N</label><input id="lab-n" class="form-control" type="number" min="0" max="1000" value="' + esc(p.nitrogen) + '"></div>' +
+        '    <div class="form-group"><label for="lab-p">Phosphorus P</label><input id="lab-p" class="form-control" type="number" min="0" max="500" value="' + esc(p.phosphorus) + '"></div>' +
+        '    <div class="form-group"><label for="lab-k">Potassium K</label><input id="lab-k" class="form-control" type="number" min="0" max="1000" value="' + esc(p.potassium) + '"></div>' +
+        '    <div class="form-group"><label for="lab-ph">Soil pH</label><input id="lab-ph" class="form-control" type="number" step="0.1" min="0" max="14" value="' + esc(p.ph) + '"></div>' +
+        '  </div>' +
+        '  <div class="flex-row mt-12">' +
+        '    <button type="submit" class="btn btn-primary btn-sm">' + ic('checkCircle', 15) + ' ' + t('btn_apply_lab') + '</button>' +
+        '    <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-lab">' + t('btn_clear') + '</button>' +
+        '  </div>' +
+        '</form>') : '';
+
+      // Main Top 3 Crop Recommendation Result
+      const result = window.Scan2Farm.cropEngine.recommendTop3({
+        soilId: p.soilId,
+        location: loc,
+        seasonInfo: season,
+        weather: weather,
+        waterAvailability: p.waterAvailability,
+        profile: mlProfile
       });
-    }
+      window.Scan2Farm.views.recommend._lastTop3 = result;
 
-    const resetBtn = document.getElementById('btn-reset-form');
-    if (resetBtn) {
-      resetBtn.addEventListener('click', function () {
-        window.Scan2Farm.state.profile = window.Scan2Farm.defaultProfile();
-        window.Scan2Farm.views.recommend._lastResult = null;
-        window.Scan2Farm.state.recFilter = 'all';
-        window.Scan2Farm.saveState();
-        window.Scan2Farm.toast('Form cleared.', 'info');
-        window.Scan2Farm.renderCurrentView();
-      });
-    }
+      let mainHtml = '';
+      if (!result.ready) {
+        mainHtml = '' +
+          '<div class="card card-elevated" style="text-align:center;padding:40px 24px">' +
+          '  <div class="feature-icon-box" style="margin:0 auto 14px;width:58px;height:58px">' + ic('camera', 26) + '</div>' +
+          '  <h3 style="margin:0 0 8px;color:var(--primary-ink)">' + t('rec_scan_first_title') + '</h3>' +
+          '  <p class="text-sm text-muted" style="max-width:520px;margin:0 auto 18px">' + esc(isTe ? result.messageTe : result.messageEn) + '</p>' +
+          '  <button type="button" class="btn btn-primary btn-lg" data-nav="scanner">' + ic('camera', 18) + ' ' + t('btn_start_scan') + '</button>' +
+          '</div>';
+      } else {
+        const cardsHtml = result.top3.map(function (item, idx) {
+          const isBest = idx === 0;
+          const crop = item.crop;
+          const cropTitle = isTe ? crop.nameTe : crop.name;
+          const reasons = isTe ? item.reasonsTe : item.reasonsEn;
+          const durTxt = isTe ? crop.durationTe : crop.durationDays;
+          const waterTxt = isTe ? crop.waterNeedTe : crop.waterNeed;
 
-    if (form) {
-      form.addEventListener('submit', function (e) {
-        e.preventDefault();
-        const acresEl = document.getElementById('f-acres');
-        const rainEl = document.getElementById('f-rain');
-        const tempEl = document.getElementById('f-temp');
-        const phEl = document.getElementById('f-ph');
+          return '' +
+            '<article class="crop-card top3-card ' + (isBest ? 'is-best-crop' : '') + '">' +
+            (isBest ? '<div class="best-crop-ribbon">' + ic('award', 14) + ' ' + t('rec_best_match') + '</div>' : '') +
+            '  <div class="crop-card-img-wrap">' +
+            '    <img src="' + crop.image + '" alt="' + esc(crop.name) + '">' +
+            '    <span class="badge ' + (isBest ? 'badge-high' : 'badge-mod') + ' crop-rank-badge">#' + (idx + 1) + '</span>' +
+            '  </div>' +
+            '  <div class="crop-card-body">' +
+            '    <h3 class="crop-card-title">' + esc(cropTitle) + '</h3>' +
+            (reasons.length
+              ? '<ul class="rec-reasons">' + reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>'
+              : '') +
+            '    <div class="compat-grid">' +
+            '      <div class="compat-item"><span>' + t('compat_soil') + '</span><span class="badge ' + item.soilCompat.cls + '">' + esc(isTe ? item.soilCompat.te : item.soilCompat.en) + '</span></div>' +
+            '      <div class="compat-item"><span>' + t('compat_weather') + '</span><span class="badge ' + item.weatherCompat.cls + '">' + esc(isTe ? item.weatherCompat.te : item.weatherCompat.en) + '</span></div>' +
+            '      <div class="compat-item"><span>' + t('compat_season') + '</span><span class="badge ' + item.seasonCompat.cls + '">' + esc(isTe ? item.seasonCompat.te : item.seasonCompat.en) + '</span></div>' +
+            '      <div class="compat-item"><span>' + t('compat_duration') + '</span><strong>' + esc(durTxt) + '</strong></div>' +
+            '      <div class="compat-item"><span>' + t('compat_water') + '</span><strong>' + esc(waterTxt) + '</strong></div>' +
+            (item.mlProbability !== null
+              ? '<div class="compat-item"><span>' + t('compat_ml') + '</span><strong>' + Math.round(item.mlProbability * 100) + '%</strong></div>'
+              : '') +
+            '    </div>' +
+            '    <div class="text-xs text-muted" style="margin-bottom:10px">' + esc(isTe ? item.weatherNoteTe : item.weatherNoteEn) + '</div>' +
+            buildProfitBlock(item, lang, t, ic) +
+            '  </div>' +
+            '</article>';
+        }).join('');
 
-        const humEl = document.getElementById('f-humidity');
-        ['acres', 'rain', 'temp', 'humidity', 'ph'].forEach(function (k) {
-          const er = document.getElementById('err-' + k);
-          if (er) er.textContent = '';
+        const weatherDisclaimer = !result.weatherUsed
+          ? '<div class="notice-banner notice-amber mb-18">' + ic('alert', 18) + '<div><strong>' + t('weather_unavailable_title') + ':</strong> ' + t('rec_weather_missing_note') + '</div></div>'
+          : '';
+
+        const mlNote = result.mlModelUsed
+          ? '<div class="notice-banner notice-green mb-18">' + ic('checkCircle', 18) + '<div><strong>' + t('rec_ml_active_title') + '</strong> (' + esc(result.mlModelUsed) + ')</div></div>'
+          : '';
+
+        mainHtml = '' +
+          weatherDisclaimer +
+          mlNote +
+          '<div class="card card-elevated best-why-box mb-18">' +
+          '  <div class="space-between" style="flex-wrap:wrap;gap:12px">' +
+          '    <div style="flex:1;min-width:240px">' +
+          '      <div class="eyebrow">' + ic('award', 13) + ' ' + t('rec_why_top_eyebrow') + '</div>' +
+          '      <p style="margin:6px 0 0;font-size:0.98rem;font-weight:600;color:var(--primary-ink)">' + esc(isTe ? result.topReasonTe : result.topReasonEn) + '</p>' +
+          '    </div>' +
+          '    <button type="button" class="btn btn-accent btn-sm" id="rec-speak-top3">' + ic('volume', 15) + ' ' + t('speak_telugu') + '</button>' +
+          '  </div>' +
+          '</div>' +
+          '<div class="grid-3 top3-grid">' + cardsHtml + '</div>' +
+          '<div class="notice-banner notice-blue mt-18">' +
+          '  ' + ic('info', 18) +
+          '  <div class="text-sm">' + t('rec_transparency_note') + '</div>' +
+          '</div>';
+      }
+
+      return '' +
+        '<div class="section-header">' +
+        '  <div>' +
+        '    <div class="eyebrow">' + ic('sprout', 13) + ' ' + t('rec_eyebrow') + '</div>' +
+        '    <h2 class="page-title">' + t('rec_page_title') + '</h2>' +
+        '    <p class="page-subtitle">' + t('rec_page_sub') + '</p>' +
+        '  </div>' +
+        '</div>' +
+        contextStrip +
+        waterBar +
+        labSection +
+        mainHtml;
+    },
+
+    bind: function () {
+      const s = window.Scan2Farm.state;
+      const loc = window.Scan2Farm.locationSync.getSavedLocation();
+      const wStatus = window.Scan2Farm.weatherService.getStatus();
+      const weather = wStatus.data;
+
+      // Auto-fetch live weather once when user opens Crop Recommendations directly
+      if (loc.raw && !weather && !wStatus.loading && autoWeatherTriedFor !== loc.raw) {
+        autoWeatherTriedFor = loc.raw;
+        window.Scan2Farm.weatherService.fetchLive(false).then(function () {
+          if (window.Scan2Farm.state.route === 'recommend') window.Scan2Farm.renderCurrentView();
+        }).catch(function () {
+          if (window.Scan2Farm.state.route === 'recommend') window.Scan2Farm.renderCurrentView();
         });
-        [acresEl, rainEl, tempEl, humEl, phEl].forEach(function (el) { if (el) el.classList.remove('is-invalid'); });
+      }
 
-        let valid = true;
-        const acresRaw = acresEl.value.trim();
-        const acres = Number(acresRaw);
-        if (acresRaw !== '' && (isNaN(acres) || acres <= 0 || acres > 10000)) {
-          document.getElementById('err-acres').textContent = 'Enter a valid positive land area in acres.';
-          acresEl.classList.add('is-invalid');
-          valid = false;
-        }
-        const rainRaw = rainEl.value.trim();
-        const rain = Number(rainRaw);
-        if (rainRaw === '' || isNaN(rain) || rain < 0 || rain > 5000) {
-          document.getElementById('err-rain').textContent = 'Enter rainfall between 0 and 5000 mm.';
-          rainEl.classList.add('is-invalid');
-          valid = false;
-        }
-        const tempRaw = tempEl.value.trim();
-        const temp = Number(tempRaw);
-        if (tempRaw === '' || isNaN(temp) || temp < 5 || temp > 55) {
-          document.getElementById('err-temp').textContent = 'Enter temperature between 5°C and 55°C.';
-          tempEl.classList.add('is-invalid');
-          valid = false;
-        }
-        const humRaw = humEl ? humEl.value.trim() : '';
-        if (humRaw !== '' && (isNaN(Number(humRaw)) || Number(humRaw) < 0 || Number(humRaw) > 100)) {
-          document.getElementById('err-humidity').textContent = 'Enter humidity between 0 and 100%.';
-          humEl.classList.add('is-invalid');
-          valid = false;
-        }
-        const phRaw = phEl.value.trim();
-        if (phRaw !== '' && (isNaN(Number(phRaw)) || Number(phRaw) < 0 || Number(phRaw) > 14)) {
-          document.getElementById('err-ph').textContent = 'Soil pH should be between 0 and 14.';
-          phEl.classList.add('is-invalid');
-          valid = false;
-        }
-
-        if (!valid) {
-          window.Scan2Farm.toast('Please correct the highlighted fields.', 'error');
-          return;
-        }
-
-        window.Scan2Farm.state.profile = {
-          farmerName: document.getElementById('f-name').value.trim(),
-          state: stateEl.value,
-          district: distEl.value,
-          village: document.getElementById('f-village').value.trim(),
-          acres: acresRaw,
-          soilId: document.getElementById('f-soil').value,
-          season: document.getElementById('f-season').value,
-          rainfall: rainRaw,
-          temperature: tempRaw,
-          humidity: humRaw,
-          ph: phRaw,
-          nitrogen: document.getElementById('f-n').value.trim(),
-          phosphorus: document.getElementById('f-p').value.trim(),
-          potassium: document.getElementById('f-k').value.trim()
-        };
-        window.Scan2Farm.saveState();
-        window.Scan2Farm.cropEngine.recommendAsync(window.Scan2Farm.state.profile).then(function (res) {
-          window.Scan2Farm.views.recommend._lastResult = res;
-          if (res && res.status === 'recommended') {
-            window.Scan2Farm.toast('Validated crop recommendations loaded.', 'success');
-          } else if (res && res.status === 'missing_inputs') {
-            window.Scan2Farm.toast('Missing required soil/weather inputs.', 'warning');
-          } else {
-            window.Scan2Farm.toast(res && res.message ? res.message : 'Validated crop model not yet connected.', 'info');
-          }
+      const fetchWeatherBtn = document.getElementById('rec-fetch-weather');
+      if (fetchWeatherBtn) {
+        fetchWeatherBtn.addEventListener('click', function () {
+          autoWeatherTriedFor = loc.raw;
+          window.Scan2Farm.weatherService.fetchLive(true).then(function () {
+            window.Scan2Farm.renderCurrentView();
+          }).catch(function () {
+            window.Scan2Farm.renderCurrentView();
+          });
           window.Scan2Farm.renderCurrentView();
         });
-      });
-    }
+      }
 
-    const speakTopBtn = document.getElementById('rec-speak-btn');
-    if (speakTopBtn) {
-      speakTopBtn.addEventListener('click', function () {
-        window.Scan2Farm.speechService.speak(
-          window.Scan2Farm.speechService.buildRecommendationSummaryTe(),
-          'te-IN', speakTopBtn
-        );
-      });
-    }
+      const waterSel = document.getElementById('rec-water-select');
+      if (waterSel) {
+        waterSel.addEventListener('change', function () {
+          s.profile.waterAvailability = waterSel.value;
+          window.Scan2Farm.saveState();
+          window.Scan2Farm.renderCurrentView();
+        });
+      }
 
-    const repBtn = document.getElementById('rec-report-btn');
-    if (repBtn) repBtn.addEventListener('click', function () { window.Scan2Farm.openReport(); });
-  }
-};
+      const toggleLab = document.getElementById('btn-toggle-lab-form');
+      if (toggleLab) {
+        toggleLab.addEventListener('click', function () {
+          showLabForm = !showLabForm;
+          window.Scan2Farm.renderCurrentView();
+        });
+      }
+
+      const goAssistant = document.getElementById('rec-go-assistant');
+      if (goAssistant) {
+        goAssistant.addEventListener('click', function () {
+          window.Scan2Farm.navigate('assistant');
+        });
+      }
+
+      const labForm = document.getElementById('rec-lab-form');
+      if (labForm) {
+        labForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          s.profile.nitrogen = document.getElementById('lab-n').value.trim();
+          s.profile.phosphorus = document.getElementById('lab-p').value.trim();
+          s.profile.potassium = document.getElementById('lab-k').value.trim();
+          s.profile.ph = document.getElementById('lab-ph').value.trim();
+          window.Scan2Farm.saveState();
+          window.Scan2Farm.toast(window.Scan2Farm.t('toast_lab_saved'), 'success');
+          window.Scan2Farm.renderCurrentView();
+        });
+      }
+
+      const clearLab = document.getElementById('btn-clear-lab');
+      if (clearLab) {
+        clearLab.addEventListener('click', function () {
+          s.profile.nitrogen = '';
+          s.profile.phosphorus = '';
+          s.profile.potassium = '';
+          s.profile.ph = '';
+          window.Scan2Farm.saveState();
+          window.Scan2Farm.renderCurrentView();
+        });
+      }
+
+      // Live Mandi price lookup once per top-3 crop set + location
+      const lastRes = window.Scan2Farm.views.recommend._lastTop3;
+      if (lastRes && lastRes.ready && lastRes.top3.length > 0) {
+        const key = lastRes.top3.map(function (x) { return x.crop.id; }).join(',') + '|' + loc.raw;
+        if (mandiFetchedKey !== key) {
+          mandiFetchedKey = key;
+          Promise.all(lastRes.top3.map(function (item) {
+            return window.Scan2Farm.profitService.fetchMandiPrice(item.crop.id, loc.state || 'Andhra Pradesh', loc.district || '');
+          })).then(function (results) {
+            const anyLive = results.some(function (r) { return r && r.available; });
+            if (anyLive && window.Scan2Farm.state.route === 'recommend') {
+              window.Scan2Farm.renderCurrentView();
+            }
+          });
+        }
+      }
+
+      // Instant reactive profit calculation when farmer enters cost / yield / local price
+      document.querySelectorAll('.profit-input').forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          const cid = inp.dataset.pfCrop;
+          const field = inp.dataset.pfField;
+          window.Scan2Farm.profitService.setUserEntry(cid, field, inp.value.trim());
+          const crop = window.Scan2Farm.getCropById(cid);
+          const calc = window.Scan2Farm.profitService.calculate(cid, crop ? crop.unit : 'quintals');
+          const fmt = window.Scan2Farm.profitService.formatINR;
+          const grossEl = document.getElementById('pf-gross-' + cid);
+          const netEl = document.getElementById('pf-net-' + cid);
+          const naTxt = window.Scan2Farm.t('not_available_short');
+          if (grossEl) grossEl.textContent = calc.grossRevenue !== null ? fmt(calc.grossRevenue) : naTxt;
+          if (netEl) {
+            netEl.textContent = calc.netProfit !== null ? fmt(calc.netProfit) : naTxt;
+            netEl.style.color = calc.netProfit === null ? 'var(--text-muted)' : (calc.netProfit >= 0 ? 'var(--primary)' : 'var(--danger)');
+          }
+        });
+      });
+
+      // Speak Top 3 summary in Telugu
+      const speakBtn = document.getElementById('rec-speak-top3');
+      if (speakBtn && lastRes && lastRes.ready) {
+        speakBtn.addEventListener('click', function () {
+          const names = lastRes.top3.map(function (it, i) { return (i + 1) + '. ' + it.crop.nameTe; }).join(', ');
+          const msg = (lastRes.soil ? lastRes.soil.nameTe : '') + ' కోసం సూచించిన టాప్ 3 పంటలు: ' + names + '. ' + lastRes.topReasonTe;
+          window.Scan2Farm.speechService.speak(msg, 'te-IN', speakBtn);
+        });
+      }
+    }
+  };
+})();

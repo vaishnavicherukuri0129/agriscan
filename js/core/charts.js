@@ -11,7 +11,7 @@ window.Scan2Farm.charts = {
     const unit = est.crop.unit;
     const maxVal = Math.max(est.total.high * 1.18, 1);
     const bars = [
-      { label: 'Conservative', sub: est.perAcre.low + '/ac', val: est.total.low, color: '#d97706' },
+      { label: 'Conservative', sub: est.perAcre.low + '/ac', val: est.total.low, color: '#64748b' },
       { label: 'Expected Midpoint', sub: est.perAcre.avg + '/ac', val: est.total.avg, color: '#16a34a' },
       { label: 'Favorable Upper', sub: est.perAcre.high + '/ac', val: est.total.high, color: '#166534' }
     ];
@@ -51,7 +51,7 @@ window.Scan2Farm.charts = {
    */
   renderCompareBars: function (items, metricKey, title, unitLabel) {
     const maxVal = Math.max.apply(null, items.map(function (it) { return it[metricKey]; }).concat([1]));
-    const colors = ['#166534', '#d97706', '#2563eb'];
+    const colors = ['#166534', '#64748b', '#2563eb'];
 
     let html = '<div class="compare-metric-card"><div class="compare-metric-title">' + title + '</div><div class="compare-bars">';
     items.forEach(function (it, i) {
